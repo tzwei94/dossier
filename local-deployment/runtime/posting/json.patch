@@ -1,0 +1,72 @@
+--- a/src/lib/posting-fetch.ts
++++ b/src/lib/posting-fetch.ts
+@@ -107,7 +107,7 @@
+ const USER_AGENT = `Mozilla/5.0 (compatible; Dossier/${appVersion}; self-hosted job search)`;
+ 
+ /** One request, with the guarded lookup, a time limit and a size limit. */
+-function request(url: URL, lookup: LookupFunction, timeoutMs: number, userAgent: string): Promise<Response> {
++function request(url: URL, lookup: LookupFunction, timeoutMs: number, userAgent: string, jsonOnly: boolean): Promise<Response> {
+   return new Promise((resolve, reject) => {
+     const client = url.protocol === "https:" ? https : http;
+     const outgoing = client.get(
+@@ -116,7 +116,7 @@
+         lookup,
+         headers: {
+           "user-agent": userAgent,
+-          accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
++          accept: jsonOnly ? "application/json" : "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+           "accept-encoding": "gzip, deflate, br",
+           "accept-language": "en;q=0.9, *;q=0.5",
+         },
+@@ -178,7 +178,7 @@
+  */
+ export async function fetchHtml(
+   link: string,
+-  { lookup = guardedLookup, timeoutMs = TIMEOUT_MS, userAgent = USER_AGENT }: { lookup?: LookupFunction; timeoutMs?: number; userAgent?: string } = {},
++  { lookup = guardedLookup, timeoutMs = TIMEOUT_MS, userAgent = USER_AGENT, jsonOnly = false }: { lookup?: LookupFunction; timeoutMs?: number; userAgent?: string; jsonOnly?: boolean } = {},
+ ): Promise<FetchedPage> {
+   let url: URL;
+   try {
+@@ -202,7 +202,7 @@
+     if (remaining <= 0) return { ok: false, error: FETCH_MESSAGES.unreachable };
+     let response: Response;
+     try {
+-      response = await request(url, lookup, remaining, userAgent);
++      response = await request(url, lookup, remaining, userAgent, jsonOnly);
+     } catch (error) {
+       const code = (error as { code?: string }).code;
+       if (code === "EPRIVATE") return { ok: false, error: FETCH_MESSAGES.privateAddress };
+@@ -210,6 +210,8 @@
+       return { ok: false, error: FETCH_MESSAGES.unreachable };
+     }
+ 
++    // The first-party JSON adapter must stay on its fixed API endpoint.
++    if (jsonOnly && response.status >= 300 && response.status < 400) return { ok: false, error: FETCH_MESSAGES.unreachable };
+     const location = response.headers.location;
+     if (response.status >= 300 && response.status < 400 && location) {
+       if (redirects >= MAX_REDIRECTS) return { ok: false, error: FETCH_MESSAGES.unreachable };
+@@ -219,7 +221,8 @@
+     if (response.status >= 400) return { ok: false, error: FETCH_MESSAGES.failed(response.status), status: response.status };
+ 
+     const type = String(response.headers["content-type"] ?? "");
+-    if (type && !/text\/html|application\/xhtml\+xml|text\/plain/i.test(type)) return { ok: false, error: FETCH_MESSAGES.notPage };
++    if (jsonOnly && !/^application\/json(?:\s*;|$)/i.test(type)) return { ok: false, error: FETCH_MESSAGES.notPage };
++    if (!jsonOnly && type && !/text\/html|application\/xhtml\+xml|text\/plain/i.test(type)) return { ok: false, error: FETCH_MESSAGES.notPage };
+     return { ok: true, html: decode(response.body, type), url: url.toString() };
+   }
+ }
+@@ -334,6 +337,14 @@
+   return text;
+ }
+ 
++/** Read visible employer-supplied MyCareersFuture description markup. */
++export function visibleDescriptionText(html: string): string {
++  let root = parse(html);
++  if (!root.querySelector("*") && /<\/?(?:p|li|ul|br|div|strong|script|style)\b/i.test(root.text)) root = parse(root.text);
++  for (const hidden of root.querySelectorAll("script, style, noscript, template, [hidden]")) hidden.remove();
++  return textOf(root);
++}
++
+ const BLOCK = new Set(["p", "div", "section", "article", "main", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table", "br", "hr", "dl", "dt", "dd", "blockquote", "pre"]);
+ 
+ /** The readable text of an element: blocks on their own lines, list items as "- ", spaces tidied. */

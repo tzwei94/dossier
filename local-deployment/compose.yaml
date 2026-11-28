@@ -1,0 +1,31 @@
+name: dossier-local
+
+services:
+  app:
+    build:
+      context: ./runtime
+      additional_contexts:
+        upstream: ..
+      target: web
+    restart: unless-stopped
+    env_file:
+      - path: ${DOSSIER_ENV_FILE:-./.env}
+        format: raw
+    environment:
+      DATABASE_URL: file:/data/dossier.db
+      DOSSIER_TELEMETRY: "off"
+      TZ: Asia/Singapore
+    volumes:
+      - data:/data
+    ports:
+      - "127.0.0.1:3847:3000"
+    mem_limit: 1g
+
+volumes:
+  data:
+
+# Standard bridge networking provides outbound internet and access to the
+# Mac through host.docker.internal. Browser access uses the loopback port above.
+networks:
+  default:
+    driver: bridge

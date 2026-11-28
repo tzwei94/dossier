@@ -1,0 +1,68 @@
+--- a/src/lib/posting-fetch.ts
++++ b/src/lib/posting-fetch.ts
+@@ -49,6 +49,7 @@
+   ["192.0.0.0", 24],
+   ["192.0.2.0", 24],
+   ["192.168.0.0", 16],
++  ["192.88.99.0", 24],
+   ["198.18.0.0", 15],
+   ["198.51.100.0", 24],
+   ["203.0.113.0", 24],
+@@ -62,7 +63,10 @@
+   ["::1", 128],
+   ["64:ff9b::", 96],
+   ["100::", 64],
++  ["2001::", 23],
+   ["2001:db8::", 32],
++  ["2002::", 16],
++  ["3fff::", 20],
+   ["fc00::", 7],
+   ["fe80::", 10],
+   ["ff00::", 8],
+@@ -70,15 +74,16 @@
+   blocked.addSubnet(network, prefix, "ipv6");
+ }
+ 
++const globalIPv6 = new BlockList();
++globalIPv6.addSubnet("2000::", 3, "ipv6");
++
+ /** Whether an IP address is on the public internet, not a private, local or reserved network. */
+ export function isPublicAddress(address: string): boolean {
+   const version = isIP(address);
+   if (version === 4) return !blocked.check(address, "ipv4");
+   if (version !== 6) return false;
+-  // An IPv4 address written as IPv6 (::ffff:10.0.0.1) is checked as IPv4.
+-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+-  if (mapped) return isPublicAddress(mapped[1]);
+-  return !blocked.check(address, "ipv6");
++  // Require native global unicast. Mapped, compatible and NAT64 addresses can hide a private IPv4 target.
++  return globalIPv6.check(address, "ipv6") && !blocked.check(address, "ipv6");
+ }
+ 
+ /** DNS lookup that refuses private answers, checked when connecting, so a redirect or a DNS trick can't get around it. */
+@@ -116,6 +121,7 @@
+           "accept-language": "en;q=0.9, *;q=0.5",
+         },
+         timeout: timeoutMs,
++        signal: AbortSignal.timeout(timeoutMs),
+       },
+       (incoming) => {
+         const encoding = String(incoming.headers["content-encoding"] ?? "").toLowerCase();
+@@ -190,12 +196,13 @@
+     if (lookup === guardedLookup && (isIP(host) ? !isPublicAddress(host) : /(^|\.)localhost\.?$/i.test(host))) {
+       return { ok: false, error: FETCH_MESSAGES.privateAddress };
+     }
++    // URL normalizes the default port to an empty string. Recheck after each redirect.
++    if (url.port) return { ok: false, error: "Use standard web ports (80 for HTTP or 443 for HTTPS)." };
++    const remaining = deadline - Date.now();
++    if (remaining <= 0) return { ok: false, error: FETCH_MESSAGES.unreachable };
+     let response: Response;
+     try {
+-      response = await Promise.race([
+-        request(url, lookup, timeoutMs, userAgent),
+-        new Promise<never>((_, reject) => setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })), Math.max(0, deadline - Date.now())).unref()),
+-      ]);
++      response = await request(url, lookup, remaining, userAgent);
+     } catch (error) {
+       const code = (error as { code?: string }).code;
+       if (code === "EPRIVATE") return { ok: false, error: FETCH_MESSAGES.privateAddress };

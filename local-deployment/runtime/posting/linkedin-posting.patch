@@ -1,0 +1,39 @@
+--- a/src/lib/posting-fetch.ts
++++ b/src/lib/posting-fetch.ts
+@@ -156,7 +156,7 @@
+ ): Promise<FetchedPosting> {
+   const page = await fetchHtml(link, { lookup, timeoutMs });
+   if (!page.ok) return { ok: false, error: page.error };
+-  const posting = postingFromHtml(page.html);
++  const posting = postingFromHtml(page.html, new URL(page.url));
+   if (!posting) return { ok: false, error: FETCH_MESSAGES.unreadable };
+   return { ok: true, ...posting, url: page.url };
+ }
+@@ -230,7 +230,7 @@
+ // ─── Reading the page ────────────────────────────────────────────────────────
+ 
+ /** The posting's text from a page: its JobPosting data if it has any, else its main text. */
+-export function postingFromHtml(html: string): { text: string; source: "structured" | "page" } | null {
++export function postingFromHtml(html: string, url?: URL): { text: string; source: "structured" | "page" } | null {
+   const root = parse(html, { blockTextElements: { script: true, style: false, noscript: false, pre: true } });
+   for (const script of root.querySelectorAll('script[type="application/ld+json"]')) {
+     const posting = jobPostingIn(parseJson(script.rawText));
+@@ -239,6 +239,18 @@
+   }
+   for (const noise of root.querySelectorAll("script, style, noscript, template, svg, nav, header, footer, aside, form, iframe, button")) {
+     noise.remove();
++  }
++  // LinkedIn's guest view can omit JobPosting data. Its main also contains
++  // sign-in prompts and other vacancies, so require the actual description.
++  if (url && /(^|\.)linkedin\.com\.?$/i.test(url.hostname)) {
++    if (!/^\/jobs\/view\/[^/]+\/?$/.test(url.pathname)) return null;
++    const markup = root.querySelector(".description__text .show-more-less-html__markup");
++    const description = markup && textOf(markup);
++    if (!description || description.length < MIN_CHARACTERS) return null;
++    const title = root.querySelector("h1.top-card-layout__title")?.text.trim();
++    const company = root.querySelector(".topcard__org-name-link")?.text.trim();
++    const heading = [company, title].filter(Boolean).join(": ");
++    return { text: [heading, description].filter(Boolean).join("\n\n"), source: "page" };
+   }
+   const main = root.querySelector("main") ?? root.querySelector("article") ?? root.querySelector('[role="main"]') ?? root.querySelector("body") ?? root;
+   const text = textOf(main);

@@ -1,0 +1,11 @@
+--- a/src/app/(app)/new/actions.ts
++++ b/src/app/(app)/new/actions.ts
+@@ -11,7 +11,7 @@
+ import { scorePastedPostingJob } from "@/lib/jobs/score-posting";
+ import { startJob } from "@/lib/jobs/runner";
+ import { writeDocumentsJob } from "@/lib/jobs/write-documents";
+-import { fetchPosting } from "@/lib/posting-fetch";
++import { fetchPosting } from "@/lib/local-posting";
+ import { prisma } from "@/lib/prisma";
+ 
+ /** "Read the posting →": starts reading it in the background and returns the job's id (E7-2). */
